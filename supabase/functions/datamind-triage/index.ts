@@ -98,6 +98,7 @@ serve(async (req) => {
     const response = await callAI({
       _userId: auth.userId,
       _promptType: "datamind_triage",
+      _tier: "light",
       messages: [
         { role: "system", content: buildPrompt() },
         { role: "user", content: `ACHADOS DA VARREDURA:\n\n${describeFindings(list)}\n\nPriorize e explique.` },

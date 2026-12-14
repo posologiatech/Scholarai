@@ -110,6 +110,7 @@ Return ONLY a JSON array: [{"key": "<key>", "${mode === "appraise" ? "judgement"
     const response = await callAI({
       _userId: auth.userId,
       _promptType: mode === "extract" ? "review_extraction" : "review_appraisal",
+      _tier: mode === "extract" ? "standard" : "strong",
       model: MODEL,
       messages: [
         { role: "system", content: system },

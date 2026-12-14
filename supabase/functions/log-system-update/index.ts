@@ -63,6 +63,7 @@ Deno.serve(async (req) => {
     ].filter(Boolean).join("\n");
 
     const aiResponse = await callAI({
+      _tier: "light",
       model: "google/gemini-2.5-flash",
       messages: [
         { role: "system", content: SYSTEM_PROMPT },

@@ -64,6 +64,7 @@ Always respond in English.`;
         },
       ],
       _promptType: "workspace-summary",
+      _tier: "light",
     } as any);
 
     if (!response.ok) {

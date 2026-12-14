@@ -195,6 +195,7 @@ Deno.serve(async (req) => {
       const extractResponse = await callAI({
         _userId: auth.userId,
         _promptType: "extraction",
+        _tier: "light",
         model: "google/gemini-2.5-flash",
         _skipProviders: ["groq", "openai"],
         messages: [

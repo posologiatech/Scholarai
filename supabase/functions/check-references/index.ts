@@ -83,6 +83,7 @@ Deno.serve(async (req) => {
         const extractResponse = await callAI({
           _userId: auth.userId,
           _promptType: "check_references",
+          _tier: "light",
           model: 'google/gemini-3-flash-preview',
           messages: [
             {

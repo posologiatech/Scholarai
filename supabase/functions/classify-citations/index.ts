@@ -250,6 +250,7 @@ Deno.serve(async (req) => {
         const response = await callAI({
           _userId: auth.userId,
           _promptType: "classify_citations",
+          _tier: "light",
           model: 'google/gemini-3-flash-preview',
           messages: [
             { role: 'system', content: `You are a citation classifier. Analyze the text and identify any references to other works. Classify each as supporting, contrasting, or mentioning. Return a JSON object with a "citations" array.` },
@@ -312,6 +313,7 @@ Return a JSON object with a "citations" array containing objects with: cited_pap
           response = await callAI({
             _userId: auth.userId,
             _promptType: "classify_citations",
+            _tier: "light",
             model: 'google/gemini-3-flash-preview',
             messages: [
               { role: 'system', content: systemPrompt },

@@ -522,6 +522,7 @@ async function translateToEnglish(query: string, userId?: string): Promise<strin
     const resp = await callAI({
       _userId: userId,
       _promptType: "search_translate",
+      _tier: "light",
       model: 'google/gemini-2.5-flash',
       messages: [
         { role: 'system', content: 'Translate the following research question to English for academic database search. Output ONLY the translated question, nothing else.' },

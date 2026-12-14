@@ -72,6 +72,7 @@ Retorne JSON ESTRITO no formato:
     const res = await callAI({
       _userId: auth.userId,
       _promptType: "research_meeting_followups",
+      _tier: "light",
       model: "google/gemini-2.5-flash",
       messages: [
         { role: "system", content: system },

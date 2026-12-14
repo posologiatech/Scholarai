@@ -978,6 +978,7 @@ serve(async (req) => {
         tool_choice: { type: "function", function: { name: "extract_query_params" } },
         _userId: userId,
         _promptType: "datasus-query",
+        _tier: "light",
       } as any);
 
       if (extractionResponse.ok) {
@@ -1027,6 +1028,7 @@ serve(async (req) => {
         ],
         _userId: userId,
         _promptType: "datasus-query",
+        _tier: "light",
       } as any);
 
       if (!fallbackResponse.ok) {

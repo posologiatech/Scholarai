@@ -21,9 +21,25 @@ interface ProviderConfig {
 }
 
 // Anthropic is the primary provider for the whole system; Google is the fallback.
-const ANTHROPIC_PRIMARY_MODEL = "claude-sonnet-5-5";
-// Tried in order if the key is not granted the primary model.
-const ANTHROPIC_FALLBACK_MODELS = ["claude-sonnet-5", "claude-sonnet-4-6"];
+//
+// Each call can declare how demanding it is with `_tier`:
+//   light    -> Haiku  : extraction/classification/short summaries, a human or a
+//                        deterministic check sits behind the answer.
+//   standard -> Sonnet : the default; writing, synthesis, code with a safety net.
+//   strong   -> Opus   : multi-step reasoning whose error becomes a scientific number
+//                        or conclusion nobody re-checks automatically.
+// Google ignores the tier (it keeps its own model mapping below).
+export type AITier = "light" | "standard" | "strong";
+
+const ANTHROPIC_TIERS: Record<AITier, { models: string[]; effort: string }> = {
+  // Later entries are only tried if the key is not granted (or the provider is
+  // overloaded on) the earlier ones, so a missing tier degrades instead of failing.
+  light: { models: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-sonnet-5"], effort: "low" },
+  standard: { models: ["claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6"], effort: "medium" },
+  strong: { models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-5"], effort: "high" },
+};
+
+const ANTHROPIC_PRIMARY_MODEL = ANTHROPIC_TIERS.standard.models[0];
 
 // Lower number = tried first. Providers not listed keep their relative order after these.
 const PROVIDER_PRIORITY: Record<string, number> = { anthropic: 0, google: 1 };
@@ -185,6 +201,10 @@ function toAnthropicRequest(body: any): any {
       else if (tc === "required") systemParts.push("Voce DEVE responder chamando uma das ferramentas disponiveis.");
     }
   }
+
+  // Thinking depth/cost control; only sent when callAI picked the tier (never for a
+  // user-chosen model, which might be an older one that rejects the field).
+  if (body._effort) transformed.output_config = { effort: body._effort };
 
   if (systemParts.length) transformed.system = systemParts.join("\n\n");
   return transformed;
@@ -424,6 +444,7 @@ const COST_PER_MILLION_TOKENS: Record<string, { input: number; output: number }>
   "gemini-2.5-flash-lite": { input: 0.1, output: 0.4 },
   "claude-sonnet-4-20250514": { input: 3, output: 15 },
   "claude-opus-5-5": { input: 4, output: 20 },
+  "claude-haiku-5-5": { input: 0.1, output: 0.5 },
   "claude-sonnet-5-5": { input: 2, output: 10 },
   "claude-sonnet-4-6": { input: 3, output: 15 },
   "claude-sonnet-5": { input: 2, output: 10 },
@@ -500,6 +521,8 @@ export async function callAI(options: ChatCompletionOptions): Promise<Response> 
   delete (cleanOptions as any)._userId;
   delete (cleanOptions as any)._promptType;
   delete (cleanOptions as any)._skipProviders;
+  const tier: AITier = ["light", "strong"].includes((options as any)._tier) ? (options as any)._tier : "standard";
+  delete (cleanOptions as any)._tier;
 
   // If a specific provider is forced, try only that one
   const keysToTry = forceProvider 
@@ -516,14 +539,17 @@ export async function callAI(options: ChatCompletionOptions): Promise<Response> 
 
     if (keyRecord.provider === "groq" && options.tools && options.tools.length > 0) continue;
 
+    const useTier = keyRecord.provider === "anthropic" && !forceProvider;
     const primaryModel = forceProvider
       ? (cleanOptions.model || providerConfig.defaultModel)
-      : (providerConfig.modelMap[cleanOptions.model || ""] || providerConfig.defaultModel);
+      : useTier
+        ? ANTHROPIC_TIERS[tier].models[0]
+        : (providerConfig.modelMap[cleanOptions.model || ""] || providerConfig.defaultModel);
 
     // Per-provider fallback models — used when primary returns 503/429 (overload)
     const modelCandidates: string[] = [primaryModel];
-    if (keyRecord.provider === "anthropic") {
-      for (const alt of ANTHROPIC_FALLBACK_MODELS) {
+    if (useTier) {
+      for (const alt of ANTHROPIC_TIERS[tier].models) {
         if (!modelCandidates.includes(alt)) modelCandidates.push(alt);
       }
     } else if (keyRecord.provider === "google") {
@@ -539,7 +565,11 @@ export async function callAI(options: ChatCompletionOptions): Promise<Response> 
     for (const model of modelCandidates) {
       let requestBody: any;
       if (providerConfig.transformRequest) {
-        requestBody = providerConfig.transformRequest({ ...cleanOptions, model });
+        requestBody = providerConfig.transformRequest({
+          ...cleanOptions,
+          model,
+          _effort: useTier ? ANTHROPIC_TIERS[tier].effort : undefined,
+        });
       } else {
         requestBody = { ...cleanOptions, model };
       }

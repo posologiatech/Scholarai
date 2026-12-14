@@ -64,6 +64,7 @@ Return ONLY a valid JSON array (no markdown):
         ],
         max_tokens: 500,
         _promptType: 'column_suggestions',
+        _tier: "light",
       });
 
       if (!colResp.ok) {

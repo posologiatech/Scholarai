@@ -166,6 +166,7 @@ Deno.serve(async (req) => {
       const response = await callAI({
         _userId: auth.userId,
         _promptType: "extraction",
+        _tier: "light",
         model: 'google/gemini-3-flash-preview',
         messages: [
           { role: 'system', content: buildSystemPrompt(locale, custom_prompt) },

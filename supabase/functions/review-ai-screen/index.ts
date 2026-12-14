@@ -82,6 +82,7 @@ Return ONLY a JSON array, one object per record: {"id": "<the ID>", "decision": 
     const response = await callAI({
       _userId: auth.userId,
       _promptType: "review_screening",
+      _tier: "light",
       model: MODEL,
       messages: [
         { role: "system", content: system },

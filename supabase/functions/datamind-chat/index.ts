@@ -568,10 +568,7 @@ Algumas perguntas não se resolvem com um único bloco de código (ex: "os grupo
       { role: "user", content: message },
     ];
 
-    // Anthropic is not OpenAI-compatible in ai-caller, which skips it entirely when
-    // streaming — forcing it here would leave no provider to try. Those requests
-    // stay on the buffered path instead of silently changing provider.
-    const wantsStream = stream === true && provider !== "anthropic";
+    const wantsStream = stream === true;
 
     let response: Response;
 
@@ -590,6 +587,9 @@ Algumas perguntas não se resolvem com um único bloco de código (ex: "os grupo
       response = await callAI({
         _userId: auth.userId,
         _promptType: "datamind_chat",
+        // With data loaded the model plans and writes statistical code whose result becomes
+        // a research number; without data it only answers briefly and may not invent numbers.
+        _tier: hasData ? "strong" : "light",
         messages: messages_arr,
         // Statistical code generation is the one place where a weak model is
         // expensive: a wrong test costs a retry and, worse, a wrong result.

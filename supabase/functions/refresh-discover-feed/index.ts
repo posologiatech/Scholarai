@@ -76,6 +76,7 @@ async function generateSummary(c: Candidate): Promise<string> {
     ],
     model: 'google/gemini-3-flash-preview',
     _promptType: 'discover_summary',
+    _tier: "light",
   });
   const data = await resp.json();
   const text = data.choices?.[0]?.message?.content;

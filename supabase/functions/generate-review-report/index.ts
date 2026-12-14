@@ -146,6 +146,7 @@ Com base nos dados acima, redija o relatório completo de revisão sistemática 
     const response = await callAI({
       _userId: auth.userId,
       _promptType: "systematic_review",
+      _tier: "strong",
       model: "google/gemini-3-flash-preview",
       messages: [
         { role: "system", content: systemPrompt },

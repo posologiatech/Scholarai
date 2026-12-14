@@ -19,6 +19,7 @@ Responda APENAS com o JSON, sem cercas markdown.`;
     const res = await callAI({
       _userId: auth.userId,
       _promptType: "meeting_summarize",
+      _tier: "light",
       model: "google/gemini-2.5-flash",
       messages: [{ role: "system", content: sys }, { role: "user", content: transcript }],
       response_format: { type: "json_object" },

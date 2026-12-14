@@ -240,6 +240,7 @@ Deno.serve(async (req) => {
       ],
       stream: true,
       _promptType: 'oracle-chat',
+      _tier: "light",
       _userId: auth.userId,
     });
 

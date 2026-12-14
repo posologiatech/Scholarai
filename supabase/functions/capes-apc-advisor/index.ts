@@ -73,6 +73,7 @@ Rank from best to least match. Only include publishers with at least medium rele
       const aiResponse = await callAI({
         _userId: auth.userId,
         _promptType: "capes_apc_advisor",
+        _tier: "light",
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: userPrompt },

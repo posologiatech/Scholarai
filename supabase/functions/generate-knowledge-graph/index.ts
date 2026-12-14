@@ -204,6 +204,7 @@ serve(async (req) => {
       const tldrResponse = await callAI({
         _userId: auth.userId,
         _promptType: "knowledge_graph",
+        _tier: "light",
         messages: [
           {
             role: "system",

@@ -388,9 +388,17 @@ Article text:
       userPrompt += `\n\nAuthor's additional instructions — apply these too:\n${instructions}`;
     }
 
+    // Heavier, higher-stakes actions get the strongest model; mechanical formatting the lightest.
+    const writingTier = ["draft_section", "peer_review", "check_consistency"].includes(action)
+      ? "strong"
+      : ["insert_citation", "generate_highlights", "improve_hedging"].includes(action)
+        ? "light"
+        : "standard";
+
     const aiResponse = await callAI({
       _userId: auth.userId,
       _promptType: "writing_assist",
+      _tier: writingTier,
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },

@@ -65,6 +65,7 @@ Return a JSON array where each element has:
       const response = await callAI({
         _userId: auth.userId,
         _promptType: "systematic_review",
+        _tier: "light",
         model: "google/gemini-3-flash-preview",
         messages: [
           { role: "system", content: systemPrompt },

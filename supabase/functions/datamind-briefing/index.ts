@@ -57,6 +57,7 @@ serve(async (req) => {
     const response = await callAI({
       _userId: auth.userId,
       _promptType: "datamind_briefing",
+      _tier: "light",
       messages: [
         { role: "system", content: buildPrompt() },
         {

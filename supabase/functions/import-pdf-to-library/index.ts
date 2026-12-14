@@ -72,6 +72,7 @@ Deno.serve(async (req) => {
     const aiResponse = await callAI({
       _userId: auth.userId,
       _promptType: "library_pdf_metadata",
+      _tier: "light",
       model: "google/gemini-2.5-flash",
       _skipProviders: ["groq", "openai"],
       messages: [
