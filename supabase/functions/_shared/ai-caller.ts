@@ -20,6 +20,14 @@ interface ProviderConfig {
   isOpenAICompatible: boolean;
 }
 
+// Anthropic is the primary provider for the whole system; Google is the fallback.
+const ANTHROPIC_PRIMARY_MODEL = "claude-opus-5-5";
+// Tried in order if the key is not granted the primary model.
+const ANTHROPIC_FALLBACK_MODELS = ["claude-sonnet-5-5", "claude-sonnet-4-6"];
+
+// Lower number = tried first. Providers not listed keep their relative order after these.
+const PROVIDER_PRIORITY: Record<string, number> = { anthropic: 0, google: 1 };
+
 // "gemini-2.5-pro" doubles as the request for "this provider's strongest model":
 // DataMind asks for it when generating statistical code, and each provider maps it
 // to the best model it actually serves.
@@ -77,38 +85,202 @@ const PROVIDERS: ProviderConfig[] = [
       "anthropic-version": "2023-06-01",
     }),
     modelMap: {
-      "google/gemini-3-flash-preview": "claude-sonnet-4-20250514",
-      "gemini-2.5-pro": "claude-sonnet-4-20250514",
+      "google/gemini-3-flash-preview": ANTHROPIC_PRIMARY_MODEL,
+      "gemini-2.5-pro": ANTHROPIC_PRIMARY_MODEL,
     },
-    defaultModel: "claude-sonnet-4-20250514",
+    defaultModel: ANTHROPIC_PRIMARY_MODEL,
     isOpenAICompatible: false,
-    transformRequest: (body: any) => {
-      // Convert OpenAI format to Anthropic format
-      const messages = body.messages || [];
-      const systemMsg = messages.find((m: any) => m.role === "system");
-      const nonSystem = messages.filter((m: any) => m.role !== "system");
-      const transformed: any = {
-        model: body.model,
-        max_tokens: body.max_tokens || 4096,
-        messages: nonSystem,
-      };
-      if (systemMsg) transformed.system = systemMsg.content;
-      if (body.stream) transformed.stream = true;
-      if (body.tools) {
-        // Convert OpenAI tools format to Anthropic
-        transformed.tools = body.tools.map((t: any) => ({
-          name: t.function.name,
-          description: t.function.description,
-          input_schema: t.function.parameters,
-        }));
-        if (body.tool_choice) {
-          transformed.tool_choice = { type: "tool", name: body.tool_choice.function.name };
-        }
-      }
-      return transformed;
-    },
+    transformRequest: toAnthropicRequest,
   },
 ];
+
+// ---------------------------------------------------------------------------
+// Anthropic adapter (OpenAI-shaped request in, OpenAI-shaped response out)
+// ---------------------------------------------------------------------------
+
+function toAnthropicContent(content: any): any {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return String(content ?? "");
+  const blocks: any[] = [];
+  for (const part of content) {
+    if (part?.type === "text") {
+      if (part.text) blocks.push({ type: "text", text: part.text });
+    } else if (part?.type === "image_url") {
+      const url: string = part.image_url?.url ?? "";
+      const m = url.match(/^data:([^;]+);base64,(.*)$/s);
+      if (m) {
+        const [, mediaType, data] = m;
+        blocks.push({
+          type: mediaType === "application/pdf" ? "document" : "image",
+          source: { type: "base64", media_type: mediaType, data },
+        });
+      } else if (url) {
+        blocks.push({ type: "image", source: { type: "url", url } });
+      }
+    }
+  }
+  return blocks.length ? blocks : "";
+}
+
+function toAnthropicRequest(body: any): any {
+  const systemParts: string[] = [];
+  const messages: any[] = [];
+
+  for (const m of body.messages || []) {
+    if (m.role === "system") {
+      const c = toAnthropicContent(m.content);
+      systemParts.push(typeof c === "string" ? c : c.map((b: any) => b.text ?? "").join("\n"));
+    } else if (m.role === "tool") {
+      const block = { type: "tool_result", tool_use_id: m.tool_call_id, content: String(m.content ?? "") };
+      const last = messages[messages.length - 1];
+      if (last?.role === "user" && Array.isArray(last.content) && last.content[0]?.type === "tool_result") {
+        last.content.push(block);
+      } else {
+        messages.push({ role: "user", content: [block] });
+      }
+    } else if (m.role === "assistant" && m.tool_calls?.length) {
+      const blocks: any[] = [];
+      if (m.content) blocks.push({ type: "text", text: String(m.content) });
+      for (const tc of m.tool_calls) {
+        let input = {};
+        try { input = JSON.parse(tc.function?.arguments || "{}"); } catch { /* keep empty */ }
+        blocks.push({ type: "tool_use", id: tc.id, name: tc.function?.name, input });
+      }
+      messages.push({ role: "assistant", content: blocks });
+    } else {
+      const content = toAnthropicContent(m.content);
+      if (content === "" || (Array.isArray(content) && !content.length)) continue;
+      messages.push({ role: m.role === "assistant" ? "assistant" : "user", content });
+    }
+  }
+
+  const transformed: any = {
+    model: body.model,
+    // Headroom matters: the model thinks adaptively and thinking tokens count here.
+    max_tokens: body.max_tokens || body.max_completion_tokens || 16000,
+    messages,
+  };
+  if (body.stream) transformed.stream = true;
+
+  if (body.response_format?.type === "json_object" || body.response_format?.type === "json_schema") {
+    systemParts.push("Responda APENAS com um objeto JSON valido, sem texto antes ou depois e sem cercas de codigo.");
+  }
+
+  if (body.tools?.length) {
+    transformed.tools = body.tools.map((t: any) => ({
+      name: t.function.name,
+      description: t.function.description,
+      input_schema: t.function.parameters ?? { type: "object", properties: {} },
+    }));
+    const tc = body.tool_choice;
+    if (tc === "none") {
+      transformed.tool_choice = { type: "none" };
+    } else {
+      // Current Claude models reject forced tool_choice (any/tool) with a 400, so a
+      // forced call is expressed as "auto" plus an explicit instruction; callAI then
+      // verifies a tool call actually came back and falls through to the next provider.
+      transformed.tool_choice = { type: "auto" };
+      const forcedName = typeof tc === "object" ? tc?.function?.name : undefined;
+      if (forcedName) systemParts.push(`Voce DEVE responder chamando a ferramenta "${forcedName}".`);
+      else if (tc === "required") systemParts.push("Voce DEVE responder chamando uma das ferramentas disponiveis.");
+    }
+  }
+
+  if (systemParts.length) transformed.system = systemParts.join("\n\n");
+  return transformed;
+}
+
+const ANTHROPIC_FINISH: Record<string, string> = {
+  end_turn: "stop",
+  stop_sequence: "stop",
+  max_tokens: "length",
+  tool_use: "tool_calls",
+};
+
+/** Re-emits Anthropic's SSE stream as OpenAI-style chat.completion.chunk events. */
+function anthropicStreamToOpenAI(upstream: ReadableStream<Uint8Array>, model: string): ReadableStream<Uint8Array> {
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let buffer = "";
+  let promptTokens = 0;
+  let completionTokens = 0;
+  let finish = "stop";
+  const toolIndex = new Map<number, number>(); // anthropic block index -> tool_calls index
+  let toolCount = 0;
+
+  const chunk = (delta: any, finishReason: string | null = null, extra: any = {}) =>
+    encoder.encode(
+      `data: ${JSON.stringify({
+        object: "chat.completion.chunk",
+        model,
+        choices: [{ index: 0, delta, finish_reason: finishReason }],
+        ...extra,
+      })}\n\n`,
+    );
+
+  const handle = (event: any, controller: TransformStreamDefaultController<Uint8Array>) => {
+    switch (event.type) {
+      case "message_start":
+        promptTokens = event.message?.usage?.input_tokens ?? 0;
+        controller.enqueue(chunk({ role: "assistant", content: "" }));
+        break;
+      case "content_block_start":
+        if (event.content_block?.type === "tool_use") {
+          const idx = toolCount++;
+          toolIndex.set(event.index, idx);
+          controller.enqueue(chunk({
+            tool_calls: [{
+              index: idx, id: event.content_block.id, type: "function",
+              function: { name: event.content_block.name, arguments: "" },
+            }],
+          }));
+        }
+        break;
+      case "content_block_delta":
+        if (event.delta?.type === "text_delta") {
+          controller.enqueue(chunk({ content: event.delta.text }));
+        } else if (event.delta?.type === "input_json_delta" && toolIndex.has(event.index)) {
+          controller.enqueue(chunk({
+            tool_calls: [{ index: toolIndex.get(event.index), function: { arguments: event.delta.partial_json } }],
+          }));
+        }
+        break;
+      case "message_delta":
+        if (event.delta?.stop_reason) finish = ANTHROPIC_FINISH[event.delta.stop_reason] ?? "stop";
+        completionTokens = event.usage?.output_tokens ?? completionTokens;
+        break;
+      case "message_stop":
+        controller.enqueue(chunk({}, finish, {
+          usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens },
+        }));
+        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+        break;
+      case "error":
+        console.error("[ai-caller] Anthropic stream error:", JSON.stringify(event.error));
+        break;
+    }
+  };
+
+  const parse = (raw: string, controller: TransformStreamDefaultController<Uint8Array>) => {
+    const data = raw.split("\n").find((l) => l.startsWith("data:"))?.slice(5).trim();
+    if (!data) return;
+    try { handle(JSON.parse(data), controller); } catch { /* ignore malformed event */ }
+  };
+
+  return upstream.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(bytes, controller) {
+      buffer += decoder.decode(bytes, { stream: true }).replace(/\r\n/g, "\n");
+      let sep: number;
+      while ((sep = buffer.indexOf("\n\n")) !== -1) {
+        parse(buffer.slice(0, sep), controller);
+        buffer = buffer.slice(sep + 2);
+      }
+    },
+    flush(controller) {
+      if (buffer.trim()) parse(buffer, controller);
+    },
+  }));
+}
 
 async function getActiveApiKeys(): Promise<Array<{ provider: string; api_key: string }>> {
   try {
@@ -155,7 +327,11 @@ function transformAnthropicResponse(data: any): any {
   }
 
   return {
-    choices: [{ message, finish_reason: data.stop_reason || "stop" }],
+    choices: [{ message, finish_reason: ANTHROPIC_FINISH[data.stop_reason] ?? "stop" }],
+    usage: {
+      prompt_tokens: data.usage?.input_tokens ?? 0,
+      completion_tokens: data.usage?.output_tokens ?? 0,
+    },
   };
 }
 
@@ -247,6 +423,9 @@ const COST_PER_MILLION_TOKENS: Record<string, { input: number; output: number }>
   "gemini-3-flash": { input: 0.5, output: 3 },
   "gemini-2.5-flash-lite": { input: 0.1, output: 0.4 },
   "claude-sonnet-4-20250514": { input: 3, output: 15 },
+  "claude-opus-5-5": { input: 4, output: 20 },
+  "claude-sonnet-5-5": { input: 2, output: 10 },
+  "claude-sonnet-4-6": { input: 3, output: 15 },
 };
 
 /**
@@ -324,14 +503,16 @@ export async function callAI(options: ChatCompletionOptions): Promise<Response> 
   // If a specific provider is forced, try only that one
   const keysToTry = forceProvider 
     ? activeKeys.filter(k => k.provider === forceProvider)
-    : activeKeys.filter(k => !skipProviders.includes(k.provider));
+    : activeKeys
+        .filter(k => !skipProviders.includes(k.provider))
+        // Anthropic first, Google second, everything else after (sort is stable).
+        .sort((a, b) => (PROVIDER_PRIORITY[a.provider] ?? 99) - (PROVIDER_PRIORITY[b.provider] ?? 99));
 
   // Try each configured external provider
   for (const keyRecord of keysToTry) {
     const providerConfig = PROVIDERS.find((p) => p.id === keyRecord.provider);
     if (!providerConfig) continue;
 
-    if (!providerConfig.isOpenAICompatible && options.stream) continue;
     if (keyRecord.provider === "groq" && options.tools && options.tools.length > 0) continue;
 
     const primaryModel = forceProvider
@@ -340,7 +521,11 @@ export async function callAI(options: ChatCompletionOptions): Promise<Response> 
 
     // Per-provider fallback models — used when primary returns 503/429 (overload)
     const modelCandidates: string[] = [primaryModel];
-    if (keyRecord.provider === "google") {
+    if (keyRecord.provider === "anthropic") {
+      for (const alt of ANTHROPIC_FALLBACK_MODELS) {
+        if (!modelCandidates.includes(alt)) modelCandidates.push(alt);
+      }
+    } else if (keyRecord.provider === "google") {
       for (const alt of ["gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash"]) {
         if (!modelCandidates.includes(alt)) modelCandidates.push(alt);
       }
@@ -371,15 +556,28 @@ export async function callAI(options: ChatCompletionOptions): Promise<Response> 
         if (response.ok) {
           console.log(`[ai-caller] SUCCESS with provider: ${keyRecord.provider} (model: ${model})`);
 
+          if (!providerConfig.isOpenAICompatible && options.stream) {
+            return new Response(anthropicStreamToOpenAI(response.body!, model), {
+              headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
+            });
+          }
+
           if (!providerConfig.isOpenAICompatible && !options.stream) {
             const data = await response.json();
             const transformed = transformAnthropicResponse(data);
-            logAIUsage(keyRecord.provider, model, promptType, {
-              usage: {
-                prompt_tokens: data.usage?.input_tokens ?? 0,
-                completion_tokens: data.usage?.output_tokens ?? 0,
-              },
-            }, userId);
+            logAIUsage(keyRecord.provider, model, promptType, transformed, userId);
+
+            // A 200 that did not do the job (refusal, empty answer, or a required tool
+            // call that never happened) counts as a failure: hand it to the next provider.
+            const msg = transformed.choices[0].message;
+            const needsTool = !!cleanOptions.tools?.length &&
+              (cleanOptions.tool_choice === "required" || typeof cleanOptions.tool_choice === "object");
+            const failed = data.stop_reason === "refusal" ||
+              (needsTool ? !msg.tool_calls?.length : (!msg.content && !msg.tool_calls?.length));
+            if (failed) {
+              console.warn(`[ai-caller] anthropic (${model}) nao concluiu a tarefa (stop_reason=${data.stop_reason}); usando proximo provedor`);
+              break;
+            }
             return new Response(JSON.stringify(transformed), {
               headers: { "Content-Type": "application/json" },
             });
