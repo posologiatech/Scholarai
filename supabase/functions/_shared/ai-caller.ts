@@ -21,9 +21,9 @@ interface ProviderConfig {
 }
 
 // Anthropic is the primary provider for the whole system; Google is the fallback.
-const ANTHROPIC_PRIMARY_MODEL = "claude-opus-5-5";
+const ANTHROPIC_PRIMARY_MODEL = "claude-sonnet-5-5";
 // Tried in order if the key is not granted the primary model.
-const ANTHROPIC_FALLBACK_MODELS = ["claude-sonnet-5-5", "claude-sonnet-4-6"];
+const ANTHROPIC_FALLBACK_MODELS = ["claude-sonnet-5", "claude-sonnet-4-6"];
 
 // Lower number = tried first. Providers not listed keep their relative order after these.
 const PROVIDER_PRIORITY: Record<string, number> = { anthropic: 0, google: 1 };
@@ -426,6 +426,7 @@ const COST_PER_MILLION_TOKENS: Record<string, { input: number; output: number }>
   "claude-opus-5-5": { input: 4, output: 20 },
   "claude-sonnet-5-5": { input: 2, output: 10 },
   "claude-sonnet-4-6": { input: 3, output: 15 },
+  "claude-sonnet-5": { input: 2, output: 10 },
 };
 
 /**
